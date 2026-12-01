@@ -30,6 +30,7 @@
     if (!c || typeof c !== 'object' || !LISTS.every(k => Array.isArray(c[k]))) return null;
     c = clone(c);
     if (!Array.isArray(c.metrics) || !c.metrics.length) c.metrics = clone(DEF.metrics);
+    if (!Array.isArray(c.topics)) c.topics = clone(DEF.topics || []);
     if (typeof c.adminPin !== 'string' || !c.adminPin) c.adminPin = DEF.adminPin;
     c.roles.forEach(r => { r.levels = r.levels || []; });
     c.events.forEach(e => { e.levels = e.levels || []; e.keyRoles = e.keyRoles || []; });
@@ -88,12 +89,13 @@
     return chosen.sort((a, b) => a - b).map(i => pool[i]);
   }
   /* Deep dives: practise one role or one event, outside any mission. */
-  const learnTarget = l => byId(l.kind === 'roles' ? cfg.roles : cfg.events, l.id);
+  const KIND = { roles: 'Role', events: 'Event', topics: 'Topic' };
+  const learnTarget = l => byId(cfg[l.kind] || [], l.id);
   function learnQueue(kind, id) {
     const out = [];
     cfg.events.forEach(e => {
       const qs = cfg.questions.filter(q => q.event === e.id && q.scenario === '*' &&
-        (kind === 'roles' ? q.roles.includes(id) : e.id === id && !q.roles.length));
+        (kind === 'roles' ? q.roles.includes(id) : kind === 'topics' ? q.topic === id : e.id === id && !q.roles.length));
       if (kind === 'events') qs.sort((a, b) => (b.mode === 'learn') - (a.mode === 'learn'));   // fundamentals first
       qs.forEach(q => out.push({ e: e.id, q: q.id }));
     });
@@ -198,7 +200,7 @@
         <h1>Run a Planning Interval before you run a real one.</h1>
         <p class="lede">Choose your portfolio, your level and your role. Then steer a client scenario through each agile event and watch how your decisions move client value, flow, risk and team health.</p>
         <div class="row wrap"><button class="primary big" data-act="begin">Start a mission</button>
-        <button class="ghost big" data-act="learn-hub">Learn a role or event</button>
+        <button class="ghost big" data-act="learn-hub">Learn a role, event or topic</button>
         ${S.run && S.run.idx < S.run.queue.length ? '<button class="ghost big" data-act="resume">Resume current run</button>' : ''}</div>
       </div>
       <div class="hero-art">${G.hero()}</div>
@@ -345,7 +347,7 @@
     const last = run.idx === run.queue.length - 1;
     return `<section class="play">
       <div class="hud card">
-        <div class="row wrap">${learn ? chip('Mode', 'Deep dive') + chip(learn.kind === 'roles' ? 'Role' : 'Event', learnTarget(learn).name)
+        <div class="row wrap">${learn ? chip('Mode', 'Deep dive') + chip(KIND[learn.kind], learnTarget(learn).name)
           : chip('Portfolio', s.portfolio.name) + chip('Role', s.role.name) + chip('Client', s.scenario.client || s.scenario.title)}</div>
         ${meters(run.metrics, anim.metrics, ans && ans.delta)}
       </div>
@@ -422,7 +424,7 @@
         </svg>
         <div><p class="eyebrow">Debrief · ${esc(learn ? 'Deep dive — ' + target.name : s.scenario.title)}${P().team ? ' · ' + esc(P().team) : ''}</p>
           <h1>${tier[0]}</h1><p class="lede">${esc(tier[1])}</p>
-          <div class="row wrap">${learn ? chip(learn.kind === 'roles' ? 'Role' : 'Event', target.name) : chip('Portfolio', s.portfolio.name) + chip('Level', s.level.name) + chip('Role', s.role.name)}${chip('Right first time', strong + ' of ' + scored)}</div></div>
+          <div class="row wrap">${learn ? chip(KIND[learn.kind], target.name) : chip('Portfolio', s.portfolio.name) + chip('Level', s.level.name) + chip('Role', s.role.name)}${chip('Right first time', strong + ' of ' + scored)}</div></div>
       </div>
       <div class="card"><h3>Where you finished <small>(every measure starts at 50)</small></h3>${meters(run.metrics)}
         <div class="grid two insights">
@@ -431,7 +433,7 @@
         </div></div>
       <div class="card"><h3>${learn ? 'Your decisions and the reasoning' : 'Your plan and decision log'}</h3>${log}</div>
       ${learn ? `<div class="card"><h3>Points to remember about ${esc(target.name)}</h3><ul class="qs">
-        ${(learn.kind === 'roles' ? String(target.more || target.blurb || '').split('\n') : [target.purpose, target.cadence ? 'When: ' + target.cadence + '.' : '',
+        ${(learn.kind !== 'events' ? String(target.more || target.blurb || '').split('\n') : [target.purpose, target.cadence ? 'When: ' + target.cadence + '.' : '',
           'Key roles: ' + target.keyRoles.map(id => (byId(cfg.roles, id) || {}).name).filter(Boolean).join(', ') + '.']).filter(Boolean).map(t => `<li>${esc(t)}</li>`).join('')}
         <li>Discuss: where does our own practice differ from this — and is that a deliberate choice?</li></ul></div>
       <div class="row wrap no-print"><button class="primary" data-act="learn-hub">Choose another deep dive</button><button class="ghost" data-act="replay">Replay this one</button><button class="ghost" data-act="begin">Start a mission</button><button class="ghost" data-act="print">Print / save as PDF</button></div>`
@@ -445,7 +447,7 @@
 
   /* ───────────── deep-dive hub ───────────── */
   function vLearn() {
-    const tab = S.learnTab === 'events' ? 'events' : 'roles';
+    const tab = ['events', 'topics'].includes(S.learnTab) ? S.learnTab : 'roles';
     const count = (kind, id) => { const n = learnQueue(kind, id).length; return `<small class="count">${n} decision${n === 1 ? '' : 's'}</small>`; };
     const initials = r => esc((r.short || r.name).split(/\s+/).map(w => w[0]).join('').slice(0, 3).toUpperCase());
     const body = tab === 'roles'
@@ -454,13 +456,17 @@
           return rs.length ? `<h3 class="group">${esc(l.name)} <small>${esc(l.alias || '')}</small></h3><div class="grid cards">${rs.map(r => `<button class="pick" data-act="learn" data-kind="roles" data-id="${esc(r.id)}" data-dive="1">
             <span class="pick-ico round">${initials(r)}</span><b>${esc(r.name)}</b><small>${esc(r.blurb || '')}</small>${count('roles', r.id)}</button>`).join('')}</div>` : '';
         }).join('')
+      : tab === 'topics' ? `<p class="sub">Risk and compliance decisions, grouped by theme. They also appear in missions and deep dives for the Risk & Compliance Partner and the Chief Risk Officer.</p>
+        <div class="grid cards">${cfg.topics.map(t => `<button class="pick" data-act="learn" data-kind="topics" data-id="${esc(t.id)}" data-dive="1">
+            <span class="pick-ico round">${esc(t.icon || t.name.slice(0, 2).toUpperCase())}</span><b>${esc(t.name)}</b><small>${esc(t.blurb || '')}</small>${count('topics', t.id)}</button>`).join('') || '<p class="empty">No topics are configured.</p>'}</div>`
       : `<div class="grid cards">${cfg.events.map((e, i) => `<button class="pick" data-act="learn" data-kind="events" data-id="${esc(e.id)}" data-dive="1">
             <span class="pick-ico round">${i + 1}</span><b>${esc(e.name)}</b><small>${esc(e.cadence || '')}</small><small>${esc(e.purpose || '')}</small>${count('events', e.id)}</button>`).join('')}</div>`;
     return `<section class="wizard">
-      <div><p class="eyebrow">Deep dive</p><h1>Learn a role or an event</h1>
-        <p class="lede">No mission and no client — just one role or one event at a time. Pick a card to read what it is about, then practise the decisions that come with it.</p></div>
+      <div><p class="eyebrow">Deep dive</p><h1>Learn a role, event or topic</h1>
+        <p class="lede">No mission and no client — just one role, event or topic at a time. Pick a card to read what it is about, then practise the decisions that come with it.</p></div>
       <div class="tabs" role="tablist"><button role="tab" aria-selected="${tab === 'roles'}" class="${tab === 'roles' ? 'on' : ''}" data-act="learn-tab" data-id="roles">Roles <small>${cfg.roles.length}</small></button>
-        <button role="tab" aria-selected="${tab === 'events'}" class="${tab === 'events' ? 'on' : ''}" data-act="learn-tab" data-id="events">Events <small>${cfg.events.length}</small></button></div>
+        <button role="tab" aria-selected="${tab === 'events'}" class="${tab === 'events' ? 'on' : ''}" data-act="learn-tab" data-id="events">Events <small>${cfg.events.length}</small></button>
+        <button role="tab" aria-selected="${tab === 'topics'}" class="${tab === 'topics' ? 'on' : ''}" data-act="learn-tab" data-id="topics">Topics <small>${cfg.topics.length}</small></button></div>
       ${body}
       <div class="row"><button class="ghost" data-act="home">Back</button></div>
     </section>`;
@@ -568,24 +574,26 @@
     if (!modal) { root.innerHTML = ''; root.hidden = true; return; }
     let inner;
     if (modal.kind === 'info') {
-      const isLevel = modal.type === 'levels', isEvent = modal.type === 'events', x = byId(cfg[modal.type], modal.id);
+      const isLevel = modal.type === 'levels', isEvent = modal.type === 'events', isTopic = modal.type === 'topics', x = byId(cfg[modal.type] || [], modal.id);
       if (!x) { modal = null; root.innerHTML = ''; root.hidden = true; return; }
       const points = String(x.more || '').split('\n').map(t => t.trim()).filter(Boolean);
       const li = (list, f) => list.map(f).join('');
-      const roles = isLevel ? cfg.roles.filter(r => r.levels.includes(x.id)) : isEvent ? cfg.roles.filter(r => x.keyRoles.includes(r.id)) : [];
+      const tq = isTopic ? cfg.questions.filter(q => q.topic === x.id) : [];
+      const roles = isLevel ? cfg.roles.filter(r => r.levels.includes(x.id)) : isEvent ? cfg.roles.filter(r => x.keyRoles.includes(r.id))
+        : isTopic ? cfg.roles.filter(r => tq.some(q => q.roles.includes(r.id))) : [];
       const diveN = modal.dive ? learnQueue(modal.type, x.id).length : 0;
-      const levels = isLevel ? [] : cfg.levels.filter(l => x.levels.includes(l.id));
-      const key = isLevel || isEvent ? [] : cfg.events.filter(e => e.keyRoles.includes(x.id));
-      const events = isEvent ? [] : isLevel ? cfg.events.filter(e => e.levels.includes(x.id)) : key.length ? key : cfg.events.filter(e => e.levels.some(l => x.levels.includes(l)));
-      inner = `<p class="eyebrow">${isLevel ? 'Work breakdown level' : isEvent ? 'Agile event' : 'Agile role'}</p><h2>${esc(x.name)}${isLevel && x.alias ? ` <small class="aka">${esc(x.alias)}</small>` : ''}${isEvent && x.cadence ? ` <small class="aka">${esc(x.cadence)}</small>` : ''}</h2>
+      const levels = isLevel || isTopic ? [] : cfg.levels.filter(l => x.levels.includes(l.id));
+      const key = isLevel || isEvent || isTopic ? [] : cfg.events.filter(e => e.keyRoles.includes(x.id));
+      const events = isEvent ? [] : isTopic ? cfg.events.filter(e => tq.some(q => q.event === e.id)) : isLevel ? cfg.events.filter(e => e.levels.includes(x.id)) : key.length ? key : cfg.events.filter(e => e.levels.some(l => x.levels.includes(l)));
+      inner = `<p class="eyebrow">${isLevel ? 'Work breakdown level' : isEvent ? 'Agile event' : isTopic ? 'Risk & compliance topic' : 'Agile role'}</p><h2>${esc(x.name)}${isLevel && x.alias ? ` <small class="aka">${esc(x.alias)}</small>` : ''}${isEvent && x.cadence ? ` <small class="aka">${esc(x.cadence)}</small>` : ''}</h2>
         <p class="lede">${esc(x.blurb || x.purpose || '')}</p>
-        ${points.length ? `<h3>${isLevel ? 'What this level is about' : 'What you do in this role'}</h3><ul class="qs">${li(points, t => `<li>${esc(t)}</li>`)}</ul>` : ''}
-        ${roles.length ? `<h3>${isEvent ? 'Key roles in the room' : 'Roles you will find here'}</h3><div class="row wrap">${li(roles, r => `<span class="chip">${esc(r.name)}</span>`)}</div>` : ''}
+        ${points.length ? `<h3>${isLevel ? 'What this level is about' : isTopic ? 'Principles to keep in mind' : 'What you do in this role'}</h3><ul class="qs">${li(points, t => `<li>${esc(t)}</li>`)}</ul>` : ''}
+        ${roles.length ? `<h3>${isEvent ? 'Key roles in the room' : isTopic ? 'Roles these decisions belong to' : 'Roles you will find here'}</h3><div class="row wrap">${li(roles, r => `<span class="chip">${esc(r.name)}</span>`)}</div>` : ''}
         ${levels.length ? `<h3>${isEvent ? 'Levels that attend' : 'Where this role sits'}</h3><div class="row wrap">${li(levels, l => `<span class="chip">${esc(l.name)}</span>`)}</div>` : ''}
-        ${events.length ? `<h3>${isLevel ? 'Events at this level' : key.length ? 'Events where you are a key voice' : 'Events you attend'}</h3><ul class="qs">${li(events, e => `<li><b>${esc(e.name)}</b>${e.cadence ? ' — ' + esc(e.cadence) : ''}</li>`)}</ul>` : ''}
+        ${events.length ? `<h3>${isLevel ? 'Events at this level' : isTopic ? 'Events where these decisions come up' : key.length ? 'Events where you are a key voice' : 'Events you attend'}</h3><ul class="qs">${li(events, e => `<li><b>${esc(e.name)}</b>${e.cadence ? ' — ' + esc(e.cadence) : ''}</li>`)}</ul>` : ''}
         <div class="row between info-foot"><button class="ghost" data-act="m-close">Close</button>
         ${modal.dive ? `<button class="primary" data-act="learn-start" data-kind="${modal.type}" data-id="${esc(x.id)}" ${diveN ? '' : 'disabled'}>Start deep dive · ${diveN} decision${diveN === 1 ? '' : 's'}</button>`
-          : isLevel || (!isEvent && x.levels.includes(P().level)) ? `<button class="primary" data-act="${isLevel ? 'set-level' : 'set-role'}" data-id="${esc(x.id)}">Choose this ${isLevel ? 'level' : 'role'}</button>` : ''}</div>`;
+          : isLevel || (!isEvent && !isTopic && x.levels.includes(P().level)) ? `<button class="primary" data-act="${isLevel ? 'set-level' : 'set-role'}" data-id="${esc(x.id)}">Choose this ${isLevel ? 'level' : 'role'}</button>` : ''}</div>`;
     } else if (modal.kind === 'entity') {
       const sc = SCHEMA[modal.type], d = modal.draft;
       inner = `<h2>${modal.isNew ? 'Add' : 'Edit'} ${sc.one}</h2><form data-form="entity">${sc.fields.map(f => fieldHtml(f, d[f.k] === undefined ? f.def : d[f.k])).join('')}
@@ -598,6 +606,7 @@
           ${fieldHtml({ k: 'scenario', l: 'Scenario', t: 'select', opts: optAll(() => cfg.scenarios, 'title', 'All scenarios (shared)') }, d.scenario)}
           ${fieldHtml({ k: 'event', l: 'Agile event', t: 'select', opts: optAll(() => cfg.events, 'name') }, d.event)}
           ${fieldHtml({ k: 'type', l: 'Answer type', t: 'select', opts: () => [['single', 'Single choice (scored)'], ['multi', 'Multi-select (scored)'], ['text', 'Free text (captured in plan)']] }, d.type)}
+          ${fieldHtml({ k: 'topic', l: 'Deep-dive topic', t: 'select', opts: () => [['', 'None']].concat(cfg.topics.map(t => [t.id, t.name])) }, d.topic || '')}
           ${fieldHtml({ k: 'mode', l: 'Where it appears', t: 'select', opts: () => [['', 'Missions, and matching deep dives'], ['learn', 'Deep dives only']] }, d.mode || '')}
           ${fieldHtml({ k: 'levels', l: 'Limit to levels (none ticked = everyone at the event)', t: 'multi', opts: () => lv.map(l => [l.id, l.name]) }, d.levels)}
         </div>
@@ -626,7 +635,7 @@
   function syncQuestionDraft() {
     const form = $('form[data-form="question"]'), d = modal.draft;
     if (!form) return;
-    d.scenario = form.elements.scenario.value; d.event = form.elements.event.value; d.type = form.elements.type.value; d.mode = form.elements.mode.value;
+    d.scenario = form.elements.scenario.value; d.event = form.elements.event.value; d.type = form.elements.type.value; d.mode = form.elements.mode.value; d.topic = form.elements.topic.value;
     d.levels = $$('input[name="levels"]:checked', form).map(i => i.value);
     d.roles = $$('input[name="roles"]:checked', form).map(i => i.value);
     d.prompt = form.elements.prompt.value.trim();
